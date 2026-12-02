@@ -137,21 +137,6 @@ async def get_site_channel(slug: str) -> dict:
         return response.json()
 
 
-async def get_videos(slug: str) -> list[dict]:
-    """A channel's newest streams as kick.com's own pages are told about
-    them, by its slug, newest first - each with when it began (`start_time`,
-    UTC without saying so), how long it ran (`duration`, ms; 0 while it is
-    on, `is_live`) and the master playlist of its VOD (`source`: empty where
-    the VOD is kept for subscribers only, which `video.status` then says)."""
-    async with httpx.AsyncClient() as client:
-        response = await client.get(
-            f"{SITE_API_BASE}/channels/{slug.lower()}/videos", headers={"Accept": "application/json"}
-        )
-        response.raise_for_status()
-        videos = response.json()
-    return videos if isinstance(videos, list) else []
-
-
 async def get_site_videos(channel_id: int) -> list[dict]:
     """A channel's newest streams as the site's newer API lists them, by the
     channel's id on the site, newest first - each with the id its page on
@@ -159,7 +144,7 @@ async def get_site_videos(channel_id: int) -> list[dict]:
     when it began and ended (`start_time`, `end_time`, ISO in UTC; no end
     while it is on, `is_live`) and who may watch it (`status`: "public", or
     "sub_only" for the channel's subscribers). No address of its footage:
-    that is get_videos'."""
+    that is get_playback's."""
     async with httpx.AsyncClient() as client:
         response = await client.get(
             f"{WEB_API_BASE}/channels/{channel_id}/videos", headers={"Accept": "application/json"}
@@ -168,6 +153,35 @@ async def get_site_videos(channel_id: int) -> list[dict]:
         videos = response.json()
     found = videos.get("data") if isinstance(videos, dict) else None
     return found if isinstance(found, list) else []
+
+
+# What the site's player says of itself when it asks where a stream's footage
+# is - the least the site takes: it turns a request without these away (400).
+PLAYBACK_REQUEST = {
+    "video_player": {"player": {"player_name": "web", "player_software": "IVS Player"}},
+    "video_session": {"page_type": "vod"},
+    "user_session": {"player_device_id": "unknown", "browser_lang": "en"},
+}
+
+
+async def get_playback(video_id: str) -> dict:
+    """Where a stream's footage is, as the site's newer API tells its own
+    player, by the id get_site_videos lists the stream under: its
+    `playback_url` - `thumbnail`, the preview pictures in the directory its
+    VOD is written to, and while the stream is on `dvr`, that VOD's playlist
+    (kick_stream.vod_master makes the VOD's address of either). Both empty
+    where an anonymous viewer may not watch it: a VOD kept for the channel's
+    subscribers once its stream is over. No token: anyone may ask."""
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            f"{WEB_API_BASE}/stream/{video_id}/playback",
+            headers={"Accept": "application/json"},
+            json=PLAYBACK_REQUEST,
+        )
+        response.raise_for_status()
+        answer = response.json()
+    playback = answer.get("playback_url") if isinstance(answer, dict) else None
+    return playback if isinstance(playback, dict) else {}
 
 
 async def get_user(token: str) -> dict:

@@ -96,14 +96,24 @@ service is a visitor that is not signed in), and a stream whose encoding changes
 **Footage from a broadcast's VOD, days later (`vod_footage.py`, `streams.vod_at`)** - what
 the dashboard's "Add before" / "Add after" take a moment's file further with. Seen in
 October 2026:
-- Kick: kick.com lists a channel's newest 10-30 streams (`/api/v2/channels/{slug}/videos`,
-  plain HTTP, no token): when each began (`start_time`, UTC without saying so), how long it
-  ran (`duration`, ms; 0 while it is on) and its VOD's master playlist (`source`). That
+- Kick: the site's newer API lists a channel's newest streams (`web.kick.com/api/v1/
+  channels/<channel id>/videos`, plain HTTP, no token - see below), and tells its own
+  player where one's footage is (`POST web.kick.com/api/v1/stream/<id>/playback`, with a
+  JSON body saying which player asks - an empty one is turned away with 400). Its
+  `playback_url` points into the directory the VOD is written to, `stream.kick.com/.../
+  media/`: `thumbnail` (the preview pictures, `thumbnails/thumbnail-sheet-{index}.webp`)
+  and, while the stream is on, `dvr` (`hls/byte-range-multivariant.m3u8`); the VOD's
+  master playlist is `hls/master.m3u8` in it (`kick_stream.vod_master`). Its `vod` is the
+  same footage through the site (`web.kick.com/api/v1/stream/manifest.m3u8?init=...`, on
+  to an ad-inserting CloudFront session) and is not used. Until 1 December 2026
+  kick.com's older list (`/api/v2/channels/{slug}/videos`) gave the master playlist itself
+  (`source`); since then it gives it empty for every VOD, public ones too. That
   address carries no token and does not run out - VODs a month old still played. The
   playlist gives every 12.5s segment its program date-time and has SCTE-35 date ranges
   where the live stream had its ads (the VOD itself has none), and `#EXT-X-ENDLIST` even
-  while the stream is on. A VOD kept for subscribers only (`video.status` is
-  `subscriber_only`) is listed without an address - some channels keep all of theirs so.
+  while the stream is on. Of a VOD kept for subscribers only (`status` `sub_only`) the
+  site tells a visitor nothing (`playback_url` all empty) - some channels keep all of
+  theirs so.
 - Twitch: Helix lists a channel's past broadcasts (`videos?type=archive`, up to 100) with
   when each began (`created_at`) and how long it is (`"9h58m16s"`); Twitch keeps them for a
   week to two months, depending on the channel. streamlink gives `twitch.tv/videos/<id>`'s
@@ -137,18 +147,19 @@ October 2026:
 stream comes in. Seen in October 2026:
 - With no file to find, the stretch is taken by the VOD's clock; seconds off the live
   stream's, as above - well inside a clip's pre-roll and the footage around it.
-- Kick's VOD of a stream that is on is listed (`is_live`), public and with its `source`,
-  even on a channel that keeps its VODs for subscribers only: there, once the stream is over,
-  the same VOD is listed as `subscriber_only` without an address. Such a channel's clips can
-  be cut only while its stream is on - which choosing Moments for it says.
+- Kick's VOD of a stream that is on is listed (`is_live`), public, and the site tells where
+  it is, even on a channel that keeps its VODs for subscribers only: there, once the stream
+  is over, the same VOD is listed as `sub_only` and the site tells a visitor nothing of it.
+  Such a channel's clips can be cut only while its stream is on - which choosing Moments for
+  it says.
 - kick.com's own page of a VOD is `kick.com/<slug>/videos/<id>`, where `<id>` is not the
-  `video.uuid` the list above gives (`kick.com/video/<uuid>` and `/<slug>/videos/<uuid>`
+  `video.uuid` kick.com's older list gives (`kick.com/video/<uuid>` and `/<slug>/videos/<uuid>`
   are "page not found") but the id the site's newer API lists: `web.kick.com/api/v1/channels/
   <channel id>/videos` (the channel's id on the site - `id` of `/api/v2/channels/<slug>`,
   not its user id), plain HTTP, no token, answers with `data`: per stream `id`, `start_time`
   and `end_time` (ISO, UTC; no end while it is on), `is_live`, `duration` (s), `status`
-  (`public` or `sub_only`) and `original_expires_at` (a month after it began) - and no
-  address of its footage. The page's player starts at `?t=<seconds>` (its own share button
+  (`public` or `sub_only`) and `original_expires_at` (a month after it began); its
+  `recording_url` is empty - where the footage is, `/playback` above tells. The page's player starts at `?t=<seconds>` (its own share button
   writes the same), counted from the VOD's start.
 - Twitch: `twitch.tv/videos/<id>?t=1h2m3s`, the past broadcast of a stream that is on as
   well.

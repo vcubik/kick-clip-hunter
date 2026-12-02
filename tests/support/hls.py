@@ -16,6 +16,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SEGMENT_SECONDS = 2.0
+# Where Kick keeps a VOD's playlists, under the directory its footage is in.
+VOD_DIRECTORY = "/media/hls"
 # What the master playlist says of the variant a recorder follows.
 BEST_VARIANT = 'BANDWIDTH=8000000,RESOLUTION=1920x1080,CODECS="avc1.64002A,mp4a.40.2"'
 
@@ -112,6 +114,14 @@ class FakeHlsServer:
     def master_url(self) -> str:
         return f"{self.base_url}/master.m3u8"
 
+    @property
+    def vod_url(self) -> str:
+        """The same master playlist where Kick keeps a VOD's: in the `hls`
+        directory of the directory its footage is written to (`/media/`) -
+        which the fake Kick API points into (see kick_api.kick_video).
+        Requests under it are recorded, and failed, as the ones without."""
+        return f"{self.base_url}{VOD_DIRECTORY}/master.m3u8"
+
     def publish(self, count: int = 1) -> None:
         """Advance the live edge by `count` segments."""
         with self._lock:
@@ -146,6 +156,8 @@ class FakeHlsServer:
 
     def _respond(self, handler: BaseHTTPRequestHandler) -> None:
         path = handler.path
+        if path.startswith(VOD_DIRECTORY + "/"):
+            path = path[len(VOD_DIRECTORY) :]
         with self._lock:
             self.requests.append(path)
             key = "playlist" if path == "/variant/high.m3u8" else path
