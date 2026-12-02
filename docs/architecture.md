@@ -90,11 +90,11 @@ Module map (`src/kick_clip_hunter/`):
   (`typed`)
 - `kick_client.py` — app access token + channel lookup (by slug, or by broadcaster id -
   `get_channel_by_id`, what a renamed channel is called now; `NoSuchChannel` when Kick has
-  none) + event subscription; a channel's newest streams with their VODs, from kick.com's
-  own list over plain HTTP (`get_videos`), and the same as the site's newer API lists them
-  (`get_site_videos`, `web.kick.com/api/v1/channels/<id>/videos` by the channel's id on the
-  site): with the ids kick.com's VOD pages are addressed by, which the older list does not
-  give, and whether a VOD is public or for subscribers only; and, with
+  none) + event subscription; a channel's newest streams as the site's newer API lists them
+  over plain HTTP (`get_site_videos`, `web.kick.com/api/v1/channels/<id>/videos` by the
+  channel's id on the site): with the ids kick.com's VOD pages are addressed by, and whether
+  a VOD is public or for subscribers only; where one's footage is, as the site tells its
+  own player (`get_playback`, `POST web.kick.com/api/v1/stream/<id>/playback`); and, with
   the user access token of the account the bot writes as, who that account is
   (`get_user`) and a message written in a channel's chat (`send_chat_message`,
   `POST /public/v1/chat`, as type "user": the bot writes in other channels' chat as an
@@ -717,7 +717,7 @@ Module map (`src/kick_clip_hunter/`):
   `kick.com/<slug>/videos/<id>?t=<seconds>`, which its player starts at), and that list is
   also what says whether a channel's VODs stay public once a stream is over (`vod_access`).
   A channel set to "From the VOD" has its stream found with no browser at all
-  (`get_stream_urls_from_vod`): the VOD of the stream that is on, as kick.com lists it
+  (`get_stream_urls_from_vod`): the VOD of the stream that is on, as the site tells of it
 - `recorder.py` — per-channel recording into a rolling segment buffer, plus
   `extract_clip()` to cut a clip from it. A thread per channel polls the live playlist
   (`httpx`) and saves each source MPEG-TS segment untouched, named by its

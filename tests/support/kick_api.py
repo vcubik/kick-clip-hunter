@@ -2,10 +2,10 @@
 
 `FakeKickApi` answers the same endpoints, with the same response shapes, as
 Kick's public API (token, channel lookup, event subscriptions, webhook public
-key), the channel lookup of kick.com's own API (for subscriber badges) and
-its list of a channel's streams with their VODs - and the same list as the
-site's newer API (web.kick.com) gives it, with the ids its pages are
-addressed by - and 7TV's emote-set lookup. It plugs in as an `httpx`
+key), the channel lookup of kick.com's own API (for subscriber badges), the
+site's newer API (web.kick.com) - its list of a channel's streams, with the
+ids its pages are addressed by, and where each one's footage is, as its
+player asks - and 7TV's emote-set lookup. It plugs in as an `httpx`
 transport, so the real client code runs unmodified - request building, auth
 headers, status handling and JSON parsing are all exercised; only the
 network is replaced.
@@ -91,16 +91,20 @@ def kick_video(
     live: bool = False,
     status: str = "public",
 ) -> dict:
-    """A stream as kick.com lists it with its VOD: when it began (in UTC,
-    written without saying so, as kick.com writes it), how long it ran (0
-    while it is on), the master playlist of its VOD - empty where the VOD is
-    for subscribers only - and what kick.com says of the VOD."""
+    """A stream of a channel with its VOD: when it began (in UTC, written
+    without saying so, as kick.com's older list wrote it), how long it ran
+    (0 while it is on), the master playlist of its VOD - which the site
+    tells of only by the directory it is in (`.../media/hls/master.m3u8`,
+    see HlsServer.vod_url), and not at all, once the stream is over, where
+    the VOD is for subscribers only - and what kick.com says of the VOD.
+    The site lists it as site_video does, and tells where its footage is as
+    site_playback does."""
     return {
         "id": int(started.timestamp()),
         "start_time": started.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
         "duration": 0 if live else int(seconds * 1000),
         "is_live": live,
-        "source": source if status == "public" else "",
+        "source": source,
         "video": {"uuid": f"video-{int(started.timestamp())}", "status": status},
     }
 
@@ -130,6 +134,26 @@ def site_video(video: dict, channel: FakeChannel) -> dict:
         "duration": video["duration"] // 1000,
         "status": SITE_STATUS.get(video["video"]["status"], video["video"]["status"]),
         "channel": {"id": channel.broadcaster_user_id + 1, "slug": channel.slug.lower(), "username": channel.slug},
+    }
+
+
+def site_playback(video: dict) -> dict:
+    """Where the site tells its player the footage of a stream listed with
+    kick_video is (`playback_url`): the directory its VOD is written to,
+    by where its preview pictures are and, while it is on, the VOD's own
+    playlist - neither, once it is over, where the VOD is not public."""
+    source = video["source"]
+    hidden = video["video"]["status"] != "public" and not video["is_live"]
+    if "/media/" not in source or hidden:
+        return {"dvr": "", "thumbnail": "", "vod": "", "vod_session": "", "live": ""}
+    directory = source.split("/media/", 1)[0] + "/media/"
+    return {
+        "dvr": directory + "hls/byte-range-multivariant.m3u8" if video["is_live"] else "",
+        "thumbnail": directory + "thumbnails/thumbnail-sheet-{index}.webp",
+        # Through the site, with a session of its own (ads may be put in).
+        "vod": "https://web.kick.com/api/v1/stream/manifest.m3u8?init=token",
+        "vod_session": "https://web.kick.com/api/v1/stream/vod_session?init=token",
+        "live": "",
     }
 
 
@@ -422,12 +446,19 @@ class FakeKickApi:
                 200, json={"data": [site_video(video, channel) for video in channel.videos], "message": "Success"}
             )
 
-        if request.url.host == "kick.com" and path.startswith("/api/v2/channels/") and path.endswith("/videos"):
-            wanted = path.split("/")[-2].lower()
-            channel = next((c for slug, c in self.channels.items() if slug.lower() == wanted), None)
-            if channel is None:
-                return httpx.Response(404, json={"message": "Channel not found"})
-            return httpx.Response(200, json=channel.videos)
+        if request.url.host == "web.kick.com" and path.startswith("/api/v1/stream/") and path.endswith("/playback"):
+            # By the id the site lists the stream under, asked as its player
+            # asks: anything less it turns away.
+            wanted = path.split("/")[-2]
+            if request.method != "POST" or not isinstance(body, dict) or not body.get("video_player"):
+                return httpx.Response(400, json={"data": {"type": "Bad Request"}})
+            video = next(
+                (v for c in self.channels.values() for v in c.videos if site_video_id(v) == wanted),
+                None,
+            )
+            if video is None:
+                return httpx.Response(404, json={"data": {"type": "Not Found"}})
+            return httpx.Response(200, json={"playback_url": site_playback(video), "video_session": {}})
 
         if request.url.host == "kick.com" and path.startswith("/api/v2/channels/"):
             # Any spelling of a channel's slug finds it, as on kick.com.

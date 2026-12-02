@@ -46,7 +46,7 @@ def vod(hls, ts_segments, service):
         for first in range(0, len(ts_segments), 5)
     ]
     server = hls(timeline, published=len(timeline), window=len(timeline), stream_start=START)
-    service.api.add_channel(CHANNEL, 1).videos = [kick_video(START, 3600, server.master_url)]
+    service.api.add_channel(CHANNEL, 1).videos = [kick_video(START, 3600, server.vod_url)]
     return server
 
 

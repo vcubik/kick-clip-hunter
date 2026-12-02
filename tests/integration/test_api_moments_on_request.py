@@ -292,7 +292,7 @@ class TestAMomentCaught:
         the stream began an hour ago, its VOD a little before that."""
         began = (datetime.now(timezone.utc) - timedelta(hours=1)).replace(microsecond=0)
         server = hls(fake_segments(370, duration=10.0), published=370, window=370, stream_start=began - self.EARLY)
-        channel.videos = [kick_video(began, 0, server.master_url, live=True)]
+        channel.videos = [kick_video(began, 0, server.vod_url, live=True)]
         return server
 
     @pytest.fixture
@@ -428,7 +428,7 @@ class TestItsClipCutWhenAskedFor:
             for first in range(0, len(ts_segments), 5)
         ]
         server = hls(timeline, published=len(timeline), window=len(timeline), stream_start=START)
-        channel.videos = [kick_video(START, 3600, server.master_url)]
+        channel.videos = [kick_video(START, 3600, server.vod_url)]
         return server
 
     @pytest.fixture
@@ -580,7 +580,7 @@ class TestItsClipCutWhenAskedFor:
         # would begin.
         timeline = [Segment(path.read_bytes(), duration=1.0) for path in ts_segments]
         server = hls(timeline, published=18, window=len(timeline), stream_start=START)
-        channel.videos = [kick_video(START, 3600, server.master_url)]
+        channel.videos = [kick_video(START, 3600, server.vod_url)]
 
         await self.ask(service, asked_for)
         await service.settle()
@@ -596,7 +596,7 @@ class TestItsClipCutWhenAskedFor:
     async def test_footage_that_cannot_be_put_together_fails_and_leaves_nothing(self, service, hls, channel, asked_for):
         timeline = [Segment(b"not a video at all", duration=5.0) for _ in range(8)]
         server = hls(timeline, published=len(timeline), window=len(timeline), stream_start=START)
-        channel.videos = [kick_video(START, 3600, server.master_url)]
+        channel.videos = [kick_video(START, 3600, server.vod_url)]
 
         await self.ask(service, asked_for)
         await service.settle()
@@ -754,7 +754,7 @@ class TestItsVodPlayedOnThePage:
     def vod(self, hls, channel):
         """Five minutes of the broadcast's VOD, listed by kick.com."""
         server = hls(fake_segments(60, duration=5.0), published=60, window=60, stream_start=self.VOD_START)
-        channel.videos = [kick_video(START, 3600, server.master_url)]
+        channel.videos = [kick_video(START, 3600, server.vod_url)]
         return server
 
     @pytest.fixture
@@ -783,7 +783,7 @@ class TestItsVodPlayedOnThePage:
         clip_from = START + timedelta(seconds=116 - tuned.pre_roll_seconds - tuned.playback_delay_seconds)
         assert response.json() == {
             "moment_id": kept,
-            "source": vod.master_url,
+            "source": vod.vod_url,
             "lead": pytest.approx((clip_from - self.VOD_START).total_seconds(), abs=0.001),
             # Where the link to the VOD on Kick starts.
             "start": platforms.WATCH_LATER_SECONDS,
@@ -804,7 +804,7 @@ class TestItsVodPlayedOnThePage:
     async def test_a_vod_that_does_not_reach_the_moment_yet_says_so(self, service, hls, channel, kept):
         # A stream that is on, written to its VOD up to a minute in.
         server = hls(fake_segments(60, duration=5.0), published=12, window=60, stream_start=self.VOD_START)
-        channel.videos = [kick_video(START, 0, server.master_url, live=True)]
+        channel.videos = [kick_video(START, 0, server.vod_url, live=True)]
 
         response = await self.where(service, kept)
 
@@ -814,7 +814,7 @@ class TestItsVodPlayedOnThePage:
     async def test_a_vod_that_ends_before_the_moment_says_so(self, service, hls, channel, kept):
         server = hls(fake_segments(12, duration=5.0), published=12, window=12, stream_start=self.VOD_START)
         server.end_stream()
-        channel.videos = [kick_video(START, 3600, server.master_url)]
+        channel.videos = [kick_video(START, 3600, server.vod_url)]
 
         response = await self.where(service, kept)
 
