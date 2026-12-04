@@ -10,7 +10,7 @@ made of it.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -235,6 +235,89 @@ class TestDeletingOnlyAMomentsClip:
         assert [control.attrs["data-delete-then"] for control in controls] == ["moment", "reload"]
         go = controls[1].one("button", data_delete_go=True)
         assert go.attrs["data-delete-go"] == f"/moments/{moment_id}/clip/delete"
+
+
+class TestDeletingOldWeakClips:
+    """ "Delete old clips" on the Health page: the files of every moment
+    detected OLD_CLIP_DAYS or more ago rated under KEEP_CLIP_RATING or not at
+    all go, the moments stay."""
+
+    def old(self, service, days: float = 0) -> datetime:
+        return datetime.now(timezone.utc) - timedelta(days=service.main.OLD_CLIP_DAYS + days)
+
+    async def test_removes_the_files_of_old_clips_rated_under_the_kept_rating_or_not_at_all(self, service):
+        keep = service.main.KEEP_CLIP_RATING
+        unrated, unrated_files = clip_moment(detected_at=self.old(service, 1))
+        weak, weak_files = clip_moment(detected_at=self.old(service, 1), rating=keep - 1, notes="meh")
+        good, good_files = clip_moment(detected_at=self.old(service, 1), rating=keep)
+        fresh, fresh_files = clip_moment(detected_at=self.old(service, -0.5))
+        size = sum(file.stat().st_size for file in unrated_files + weak_files)
+
+        response = await service.client.post("/disk/old-clips/delete")
+
+        assert response.json() == {
+            "deleted": 2,
+            "skipped": 0,
+            "freed": size,
+        }
+        assert moment_ids() == [unrated, weak, good, fresh]
+        assert not any(file.exists() for file in unrated_files + weak_files)
+        assert all(file.exists() for file in good_files + fresh_files)
+        assert moment(unrated)["clip_path"] is None
+        assert (moment(weak)["clip_path"], moment(weak)["rating"], moment(weak)["notes"]) == (None, keep - 1, "meh")
+        assert moment(good)["clip_path"] is not None
+        assert moment(fresh)["clip_path"] is not None
+
+    async def test_a_moment_something_is_being_made_of_is_left_for_later(self, service):
+        busy, busy_files = clip_moment(detected_at=self.old(service, 1))
+        _done, done_files = clip_moment(detected_at=self.old(service, 1))
+        service.main._trims[busy] = {"state": view.TRIM_CUTTING}
+
+        response = await service.client.post("/disk/old-clips/delete")
+
+        assert (response.json()["deleted"], response.json()["skipped"]) == (1, 1)
+        assert all(file.exists() for file in busy_files)
+        assert not any(file.exists() for file in done_files)
+
+    async def test_a_file_held_open_leaves_that_clip_and_takes_the_rest(self, service, monkeypatch):
+        held, _held_files = clip_moment(detected_at=self.old(service, 1))
+        done, done_files = clip_moment(detected_at=self.old(service, 1))
+        real_unlink = Path.unlink
+
+        def held_open(path, *args, **kwargs):
+            if path.name == f"moment_{held}.mp4":
+                raise PermissionError(13, "The process cannot access the file because it is being used", str(path))
+            return real_unlink(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", held_open)
+
+        response = await service.client.post("/disk/old-clips/delete")
+
+        assert (response.json()["deleted"], response.json()["skipped"]) == (1, 1)
+        assert moment(held)["clip_path"] is not None
+        assert moment(done)["clip_path"] is None
+        assert not any(file.exists() for file in done_files)
+
+    async def test_the_health_page_says_how_many_there_are_and_offers_to_delete_them(self, service):
+        clip_moment(detected_at=self.old(service, 1))
+        clip_moment(detected_at=self.old(service, 2), rating=1)
+        clip_moment(detected_at=self.old(service, 1), rating=service.main.KEEP_CLIP_RATING)
+
+        page = parse((await service.client.get("/dashboard/health")).text)
+
+        place = page.one("div", class_="health-old-clips")
+        assert place.one("p").text.startswith("2 clips rated under")
+        assert place.one("button", data_delete_go=True).attrs["data-delete-go"] == "/disk/old-clips/delete"
+        assert place.one("span", data_delete=True).attrs["data-delete-then"] == "reload"
+
+    async def test_with_none_the_page_says_so_and_offers_nothing(self, service):
+        clip_moment(detected_at=self.old(service, -1))
+
+        page = parse((await service.client.get("/dashboard/health")).text)
+
+        place = page.one("div", class_="health-old-clips")
+        assert place.one("p").text.startswith("No clip rated under")
+        assert place.find("button", data_delete_go=True) == []
 
 
 async def remove(service, slug: str = CHANNEL, everything: bool = False):

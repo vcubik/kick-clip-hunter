@@ -694,6 +694,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .health-use { max-width: 360px; }
 .health-act { margin-top: var(--space-12); }
 .health-act .status-line { margin-top: 0; }
+.health-old-clips { margin-top: var(--space-12); }
+.health-old-clips [data-delete] { margin-top: var(--space-8); }
 
 /* ---- Settings: whose, which section of them, and that section ------ */
 

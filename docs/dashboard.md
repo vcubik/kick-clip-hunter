@@ -260,7 +260,12 @@ Moved out of CLAUDE.md so that it is read only when needed. Where it says a modu
   the button that signs its Kick account in), where notifications go and when the last one went
   out (with a button that sends a test, `POST /notifications/test`), what each recorder is
   doing (and which channels renamed themselves on Kick and were followed), how much room the
-  disk has and what takes it, and where the tunnel stands. Each part says it in a sentence, in bold when it is trouble, and
+  disk has and what takes it, and where the tunnel stands. Under the disk's part, how many clips
+  of moments detected `OLD_CLIP_DAYS` (3) or more days ago and rated under `KEEP_CLIP_RATING` (4)
+  or not at all are on the disk and what they take, with "Delete old clips", asked twice, which
+  removes their files as "Delete the clip" does for one (`POST /disk/old-clips/delete`,
+  `db.old_weak_clips`): the moments, ratings, chat and reels stay, and one something is being made
+  of or whose file is held open is skipped. Each part says it in a sentence, in bold when it is trouble, and
   how many of them are trouble stands beside "Health" in the bar of every page. Its script fetches
   the page again every few seconds and swaps in what each part says now. No page reloads on its own; the
   queue announces how many new moments/clips have arrived since the page was loaded

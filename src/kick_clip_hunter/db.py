@@ -1770,6 +1770,22 @@ def clear_moment_clip(conn: sqlite3.Connection, moment_id: int) -> None:
     conn.commit()
 
 
+def old_weak_clips(conn: sqlite3.Connection, before: str, keep_rating: int) -> list[sqlite3.Row]:
+    """The moments that still have a clip on the disk, were detected before
+    `before` (UTC, as "YYYY-MM-DDTHH:MM:SS") and are rated under
+    `keep_rating` or not at all - what "Delete old clips" on the Health page
+    removes the files of. Oldest first."""
+    conn.row_factory = sqlite3.Row
+    return conn.execute(
+        f"""
+        SELECT {_MOMENT_COLUMNS} FROM moments
+        WHERE clip_path IS NOT NULL AND detected_at < ? AND (rating IS NULL OR rating < ?)
+        ORDER BY detected_at, id
+        """,
+        (before, keep_rating),
+    ).fetchall()
+
+
 def update_moment_context(
     conn: sqlite3.Connection, moment_id: int, clip_duration: float, context_before: float, context_after: float
 ) -> None:

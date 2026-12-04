@@ -8,6 +8,7 @@
     seconds and swaps in each part as it reads now, so nothing but a
     part's words is inside `data-health-part`. -#}
 {% extends "base.html" %}
+{% from "_macros.html" import delete %}
 {% block title %}Health{% endblock %}
 
 {% macro statement(part) -%}
@@ -255,6 +256,17 @@
           {% endfor %}
         </tbody>
       </table>
+      {% endif %}
+    </div>
+    {#- Outside the part the script swaps in anew, so that asking twice is
+        not undone under the pointer. How many there are is looked at as
+        seldom as the disk's use, and anew once they are deleted. -#}
+    <div class="health-old-clips">
+      {% if old_clips.count %}
+      <p class="ch-meta health-more">{{ old_clips.count }} clip{{ "s" if old_clips.count != 1 }} rated under {{ old_clips.keep_rating }} or not at all, of moments {{ old_clips.days }} days old or more, take{{ "s" if old_clips.count == 1 }} {{ old_clips.size }}.</p>
+      {{ delete("/disk/old-clips/delete", "Removes their files for good; the moments, their ratings and chat stay.", "reload", "Delete old clips") }}
+      {% else %}
+      <p class="ch-meta health-more">No clip rated under {{ old_clips.keep_rating }} or not at all is {{ old_clips.days }} days old or more.</p>
       {% endif %}
     </div>
   </section>
