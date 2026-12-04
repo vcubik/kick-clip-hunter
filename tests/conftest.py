@@ -271,6 +271,7 @@ def _reset_module_state() -> None:
         main._served_port = None
         main._tunnel_look = None
         main._disk_use = None
+        main._old_clips_use = None
         main._twitch_reader = None
         main._youtube_reader = None
         main._kick_tokens = None
