@@ -4148,6 +4148,17 @@ async def _disk_use_now() -> tuple[tuple[str, int], ...]:
     return _disk_use[1]
 
 
+# What "Delete old clips" would remove, looked at as seldom as the disk's use.
+_old_clips_use: tuple[float, tuple[int, int]] | None = None
+
+
+async def _old_clips_use_now() -> tuple[int, int]:
+    global _old_clips_use
+    if _old_clips_use is None or time.monotonic() - _old_clips_use[0] >= DISK_USE_SECONDS:
+        _old_clips_use = (time.monotonic(), await asyncio.to_thread(_old_weak_clips_use))
+    return _old_clips_use[1]
+
+
 @app.get("/dashboard/health", response_class=HTMLResponse)
 async def dashboard_health(request: Request):
     """The Health page: whether what the service depends on is there -
@@ -4167,6 +4178,7 @@ async def dashboard_health(request: Request):
         if _tunnel_look is None or _tunnel_look.done():
             _tunnel_look = asyncio.create_task(_look_at_tunnel())
     use = await _disk_use_now()
+    old_clips, old_clips_size = await _old_clips_use_now()
 
     conn = get_connection()
     try:
@@ -4193,6 +4205,12 @@ async def dashboard_health(request: Request):
             "health": report,
             "health_flag": health.flag_words(report["troubles"]),
             "log_file": LOG_FILE.as_posix(),
+            "old_clips": {
+                "count": old_clips,
+                "size": dashboard_view.size_words(old_clips_size),
+                "days": OLD_CLIP_DAYS,
+                "keep_rating": KEEP_CLIP_RATING,
+            },
         }
     )
     return templates.TemplateResponse(request, "health.html", context)
@@ -5763,26 +5781,111 @@ async def remove_moment_clip(moment_id: int):
             raise HTTPException(status_code=409, detail="The moment has no clip on the disk.")
         if (busy := _moment_busy(moment_id)) is not None:
             raise HTTPException(status_code=409, detail=busy)
-        reel_files = set(_reel_files(moment_id))
         try:
-            for file in _moment_files(row):
-                if file not in reel_files:
-                    file.unlink(missing_ok=True)
+            _drop_moment_clip(conn, row)
         except OSError:
             logger.warning("the clip of moment %d could not be removed", moment_id, exc_info=True)
             raise HTTPException(
                 status_code=409, detail="The clip could not be removed. Something may still have its file open."
             ) from None
-        db.clear_moment_clip(conn, moment_id)
     finally:
         conn.close()
+    logger.info("[%s] clip of moment %d deleted, the moment kept", row["channel_slug"], moment_id)
+    return {"moment_id": moment_id, "clip_deleted": True}
+
+
+def _drop_moment_clip(conn, row) -> int:
+    """Removes a moment's files but those of its reel, forgets them (see
+    db.clear_moment_clip) and returns how many bytes that freed. Raises
+    OSError, with the row left as it is, if a file can't be removed - on
+    Windows, one that something still has open."""
+    moment_id = row["id"]
+    reel_files = set(_reel_files(moment_id))
+    freed = 0
+    for file in _moment_files(row):
+        if file in reel_files:
+            continue
+        try:
+            size = file.stat().st_size
+        except FileNotFoundError:
+            continue
+        file.unlink(missing_ok=True)
+        freed += size
+    db.clear_moment_clip(conn, moment_id)
     _trims.pop(moment_id, None)
     _transcripts.pop(moment_id, None)
     _cuts_heard.discard(moment_id)
     _footage.pop(moment_id, None)
     _vod_clips.pop(moment_id, None)
-    logger.info("[%s] clip of moment %d deleted, the moment kept", row["channel_slug"], moment_id)
-    return {"moment_id": moment_id, "clip_deleted": True}
+    return freed
+
+
+# "Delete old clips" on the Health page removes the files of the moments
+# detected at least this long ago that are rated under KEEP_CLIP_RATING or
+# not at all; the moments themselves stay.
+OLD_CLIP_DAYS = 3
+KEEP_CLIP_RATING = 4
+
+
+def _old_weak_clips(conn, now: datetime | None = None) -> list:
+    before = (now or datetime.now(timezone.utc)) - timedelta(days=OLD_CLIP_DAYS)
+    return db.old_weak_clips(conn, _utc_words(before), KEEP_CLIP_RATING)
+
+
+def _old_weak_clips_use() -> tuple[int, int]:
+    """How many clips "Delete old clips" would remove, and the room their
+    files take."""
+    conn = get_connection()
+    try:
+        rows = _old_weak_clips(conn)
+    finally:
+        conn.close()
+    reel_files = {file for row in rows for file in _reel_files(row["id"])}
+    size = 0
+    for row in rows:
+        for file in _moment_files(row):
+            if file not in reel_files:
+                try:
+                    size += file.stat().st_size
+                except OSError:
+                    pass
+    return len(rows), size
+
+
+@app.post("/disk/old-clips/delete")
+async def remove_old_weak_clips():
+    """Removes the files of every moment detected OLD_CLIP_DAYS or more ago
+    that is rated under KEEP_CLIP_RATING or not at all, as "Delete the clip"
+    does for one (the moments, their ratings, chat and reels stay). One that
+    something is being made of, or whose file is held open, is left for
+    another time and counted as skipped."""
+    global _disk_use, _old_clips_use
+    deleted = skipped = freed = 0
+    conn = get_connection()
+    try:
+        for row in _old_weak_clips(conn):
+            if _moment_busy(row["id"]) is not None:
+                skipped += 1
+                continue
+            try:
+                freed += _drop_moment_clip(conn, row)
+            except OSError:
+                logger.warning("the clip of moment %d could not be removed", row["id"], exc_info=True)
+                skipped += 1
+                continue
+            deleted += 1
+    finally:
+        conn.close()
+    _disk_use = None
+    _old_clips_use = None
+    logger.info(
+        "old clips rated under %d deleted: %d (%s freed), %d left for later",
+        KEEP_CLIP_RATING,
+        deleted,
+        dashboard_view.size_words(freed),
+        skipped,
+    )
+    return {"deleted": deleted, "skipped": skipped, "freed": freed}
 
 
 async def _asked_trim(request: Request) -> dict:
