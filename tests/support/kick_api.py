@@ -90,6 +90,7 @@ def kick_video(
     *,
     live: bool = False,
     status: str = "public",
+    pictures: bool = True,
 ) -> dict:
     """A stream of a channel with its VOD: when it began (in UTC, written
     without saying so, as kick.com's older list wrote it), how long it ran
@@ -98,7 +99,9 @@ def kick_video(
     see HlsServer.vod_url), and not at all, once the stream is over, where
     the VOD is for subscribers only - and what kick.com says of the VOD.
     The site lists it as site_video does, and tells where its footage is as
-    site_playback does."""
+    site_playback does - without the directory of its preview pictures
+    where `pictures` is False, as kick.com has told it since December 2026
+    once a stream is over."""
     return {
         "id": int(started.timestamp()),
         "start_time": started.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
@@ -106,6 +109,7 @@ def kick_video(
         "is_live": live,
         "source": source,
         "video": {"uuid": f"video-{int(started.timestamp())}", "status": status},
+        "pictures": pictures,
     }
 
 
@@ -137,11 +141,21 @@ def site_video(video: dict, channel: FakeChannel) -> dict:
     }
 
 
+# Where the site's own playlists of a VOD point to: its master playlist on
+# web.kick.com, with a token, and that one's playlists on another host.
+SITE_MANIFEST = "https://web.kick.com/api/v1/stream/manifest.m3u8"
+MANIFEST_HOST = "vod-manifests.example"
+# How many segments the site's playlist of a VOD lists.
+MANIFEST_SEGMENTS = 3
+
+
 def site_playback(video: dict) -> dict:
     """Where the site tells its player the footage of a stream listed with
     kick_video is (`playback_url`): the directory its VOD is written to,
-    by where its preview pictures are and, while it is on, the VOD's own
-    playlist - neither, once it is over, where the VOD is not public."""
+    by where its preview pictures are (not where `pictures` is off) and,
+    while it is on, the VOD's own playlist - and a master playlist through
+    the site (`vod`, see site_manifest) - none of them, once it is over,
+    where the VOD is not public."""
     source = video["source"]
     hidden = video["video"]["status"] != "public" and not video["is_live"]
     if "/media/" not in source or hidden:
@@ -149,12 +163,37 @@ def site_playback(video: dict) -> dict:
     directory = source.split("/media/", 1)[0] + "/media/"
     return {
         "dvr": directory + "hls/byte-range-multivariant.m3u8" if video["is_live"] else "",
-        "thumbnail": directory + "thumbnails/thumbnail-sheet-{index}.webp",
-        # Through the site, with a session of its own (ads may be put in).
-        "vod": "https://web.kick.com/api/v1/stream/manifest.m3u8?init=token",
+        "thumbnail": directory + "thumbnails/thumbnail-sheet-{index}.webp" if video.get("pictures", True) else "",
+        # Through the site, with a token that runs out.
+        "vod": f"{SITE_MANIFEST}?init={site_video_id(video)}",
         "vod_session": "https://web.kick.com/api/v1/stream/vod_session?init=token",
         "live": "",
     }
+
+
+def site_manifest(video: dict) -> str:
+    """The master playlist the site's `vod` address of a stream's VOD
+    serves: its playlists on another host, by absolute address."""
+    base = f"https://{MANIFEST_HOST}/v1/manifest/{site_video_id(video)}"
+    lines = [
+        "#EXTM3U",
+        "#EXT-X-VERSION:1",
+        '#EXT-X-STREAM-INF:BANDWIDTH=5310060,RESOLUTION=1920x1080,VIDEO="1080p60"',
+        f"{base}/0.m3u8",
+        '#EXT-X-STREAM-INF:BANDWIDTH=3598475,RESOLUTION=1280x720,VIDEO="720p60"',
+        f"{base}/1.m3u8",
+    ]
+    return "\n".join([*lines, ""])
+
+
+def manifest_playlist(video: dict) -> str:
+    """One of site_manifest's playlists: the VOD's own segments, by their
+    address in the directory it is written to."""
+    directory = video["source"].split("/media/", 1)[0] + "/media/"
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-PLAYLIST-TYPE:EVENT", "#EXT-X-TARGETDURATION:10"]
+    for index in range(MANIFEST_SEGMENTS):
+        lines += ["#EXTINF:10.0,", f"{directory}hls/1080p60/{index}.ts"]
+    return "\n".join([*lines, "#EXT-X-ENDLIST", ""])
 
 
 @dataclass(frozen=True)
@@ -228,6 +267,9 @@ class FakeKickApi:
     chat_written: list[dict] = field(default_factory=list)
     chat_refusals: dict[int, int] = field(default_factory=dict)
     chat_unsent: set[int] = field(default_factory=set)
+    # Playlists the site serves of a VOD (see site_manifest) by address, where
+    # a test has them say something else.
+    site_playlists: dict[str, str] = field(default_factory=dict)
 
     def add_channel(self, slug: str, broadcaster_user_id: int, **kwargs) -> FakeChannel:
         channel = FakeChannel(slug=slug, broadcaster_user_id=broadcaster_user_id, **kwargs)
@@ -452,13 +494,25 @@ class FakeKickApi:
             wanted = path.split("/")[-2]
             if request.method != "POST" or not isinstance(body, dict) or not body.get("video_player"):
                 return httpx.Response(400, json={"data": {"type": "Bad Request"}})
-            video = next(
-                (v for c in self.channels.values() for v in c.videos if site_video_id(v) == wanted),
-                None,
-            )
+            video = self._site_listed(wanted)
             if video is None:
                 return httpx.Response(404, json={"data": {"type": "Not Found"}})
             return httpx.Response(200, json={"playback_url": site_playback(video), "video_session": {}})
+
+        if url in self.site_playlists:
+            return httpx.Response(200, text=self.site_playlists[url])
+
+        if request.url.host == "web.kick.com" and path == "/api/v1/stream/manifest.m3u8":
+            video = self._site_listed(request.url.params.get("init", ""))
+            if video is None:
+                return httpx.Response(401, json={"data": {"type": "Unauthorized"}})
+            return httpx.Response(200, text=site_manifest(video))
+
+        if request.url.host == MANIFEST_HOST and path.startswith("/v1/manifest/"):
+            video = self._site_listed(path.split("/")[-2])
+            if video is None:
+                return httpx.Response(404)
+            return httpx.Response(200, text=manifest_playlist(video))
 
         if request.url.host == "kick.com" and path.startswith("/api/v2/channels/"):
             # Any spelling of a channel's slug finds it, as on kick.com.
@@ -484,6 +538,10 @@ class FakeKickApi:
             )
 
         return httpx.Response(404, json={"message": f"fake API has no route for {request.method} {url}"})
+
+    def _site_listed(self, video_id: str) -> dict | None:
+        """A channel's stream by the id the site lists it under."""
+        return next((v for c in self.channels.values() for v in c.videos if site_video_id(v) == video_id), None)
 
     @staticmethod
     def _site_channel_json(channel: FakeChannel) -> dict:
