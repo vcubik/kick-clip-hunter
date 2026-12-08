@@ -95,6 +95,21 @@ class TestTheVodsAddress:
         assert kick_stream.vod_master(playback) is None
         assert kick_stream.vod_master({}) is None
 
+    @pytest.mark.anyio
+    async def test_a_site_playlist_that_lists_nothing_in_a_vods_directory_gives_none(self, kick_api):
+        # Its playlists by addresses relative to it; their segments elsewhere.
+        manifest = "https://web.kick.com/api/v1/stream/manifest.m3u8?init=x"
+        kick_api.site_playlists[manifest] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvariant/0.m3u8\n"
+        kick_api.site_playlists["https://web.kick.com/api/v1/stream/variant/0.m3u8"] = (
+            "#EXTM3U\n#EXTINF:10.0,\nhttps://cdn.example/0.ts\n"
+        )
+
+        assert await kick_stream.vod_master_through({"thumbnail": "", "dvr": "", "vod": manifest}) is None
+
+        kick_api.site_playlists[manifest] = "#EXTM3U\n"
+        assert await kick_stream.vod_master_through({"vod": manifest}) is None
+        assert await kick_stream.vod_master_through({"vod": ""}) is None
+
 
 class TestFindingTheVod:
     def test_the_vod_of_the_stream_a_time_was_in_is_found_by_its_address(self, kick_api):
@@ -131,6 +146,25 @@ class TestFindingTheVod:
         kick_api.add_channel("some_channel", 1).videos = [kick_video(T0, 3600, "", status="public")]
 
         with pytest.raises(NoVod, match="no address"):
+            kick_stream.vod_at("some_channel", T0 + minutes(5))
+
+    def test_a_stream_over_is_found_through_the_sites_own_playlist_where_no_pictures_are_named(self, kick_api):
+        # As kick.com has answered since December 2026: once a stream is
+        # over, only a playlist through the site, with a token that runs out,
+        # says where its footage is - by the segments it lists.
+        channel = kick_api.add_channel("some_channel", 1)
+        channel.videos = [kick_video(T0, 3600, SOURCE, pictures=False)]
+
+        assert kick_stream.vod_at("some_channel", T0 + minutes(5)) == Vod(master=SOURCE)
+        assert kick_api.calls("GET", "web.kick.com/api/v1/stream/manifest.m3u8") == [
+            {"init": site_video_id(channel.videos[0])}
+        ]
+
+    def test_the_sites_own_playlist_not_answering_is_said(self, kick_api):
+        kick_api.add_channel("some_channel", 1).videos = [kick_video(T0, 3600, SOURCE, pictures=False)]
+        kick_api.failures["manifest.m3u8"] = 503
+
+        with pytest.raises(NoVod, match=r"could not be asked where the VOD of that stream is .*HTTPStatusError"):
             kick_stream.vod_at("some_channel", T0 + minutes(5))
 
     def test_a_stream_kick_does_not_list_has_none(self, kick_api):

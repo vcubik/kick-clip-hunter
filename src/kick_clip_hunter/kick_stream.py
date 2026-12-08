@@ -18,9 +18,12 @@ newer API (web.kick.com) lists a channel's streams, and tells the site's
 player where each one's footage is (kick_client.get_playback). The VOD's
 master playlist sits in the directory that answer points into
 (`vod_master`): an address that carries no token and does not run out - one
-from weeks ago still plays, as long as the channel keeps it. (Until December
-2026 kick.com's older list of a channel's streams gave that address itself,
-as `source`; it has given it empty since.)
+from weeks ago still plays, as long as the channel keeps it. Once a stream
+is over the answer has, since December 2026, pointed there only through a
+playlist of the site's own, whose segments are in that directory
+(`vod_master_through`). (Until December 2026 kick.com's older list of a
+channel's streams gave the address itself, as `source`; it has given it
+empty since.)
 
 A channel can also have its stream followed from that VOD in the first
 place (`get_stream_urls_from_vod`, streamers.stream_from_vod): no browser at
@@ -41,7 +44,7 @@ import asyncio
 import time
 from collections.abc import Iterable
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
 import httpx
 from patchright.sync_api import sync_playwright
@@ -152,7 +155,7 @@ def _live_vod(channel_slug: str) -> str | None:
     async def ask() -> str | None:
         for video in await _site_videos(channel_slug):
             if isinstance(video, dict) and video.get("is_live") and video.get("id"):
-                return vod_master(await kick_client.get_playback(str(video["id"])))
+                return await vod_master_through(await kick_client.get_playback(str(video["id"])))
         return None
 
     # A thread of its own, with no event loop running in it.
@@ -283,6 +286,34 @@ def vod_master(playback: dict) -> str | None:
     return None
 
 
+def _addresses(playlist: str, base: str) -> list[str]:
+    """The addresses an HLS playlist lists - of its playlists, or of its
+    segments - in order, made whole against where it was read. Pure."""
+    return [urljoin(base, line.strip()) for line in playlist.splitlines() if line.strip() and not line.startswith("#")]
+
+
+async def vod_master_through(playback: dict) -> str | None:
+    """The master playlist of a stream's VOD, from where the site tells its
+    player the stream's footage is - by the directory its preview pictures
+    or its own playlist are in (vod_master), or, where the site names
+    neither, as it no longer does once a stream is over (seen first in
+    December 2026), by the segments its `vod` playlist lists: those are the
+    VOD's own, in the same directory, where its master playlist still is.
+    The address got is the plain one, which does not run out; `vod`'s token
+    does, in an hour. None where the site gives none of these."""
+    master = vod_master(playback)
+    through = playback.get("vod")
+    if master is not None or not isinstance(through, str) or not through:
+        return master
+    playlists = _addresses(await kick_client.get_playlist(through), through)
+    if not playlists:
+        return None
+    for segment in _addresses(await kick_client.get_playlist(playlists[0]), playlists[0]):
+        if MEDIA in segment:
+            return segment.split(MEDIA, 1)[0] + MEDIA + MASTER
+    return None
+
+
 async def _vod_at(channel_slug: str, when: datetime) -> Vod:
     try:
         videos = await _site_videos(channel_slug)
@@ -295,7 +326,7 @@ async def _vod_at(channel_slug: str, when: datetime) -> Vod:
             "or it is older than the streams Kick lists."
         )
     try:
-        master = vod_master(await kick_client.get_playback(str(video["id"])))
+        master = await vod_master_through(await kick_client.get_playback(str(video["id"])))
     except (httpx.HTTPError, ValueError) as error:
         raise NoVod(f"Kick could not be asked where the VOD of that stream is ({type(error).__name__}).") from error
     if master is None:

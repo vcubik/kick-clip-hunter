@@ -104,8 +104,12 @@ October 2026:
   media/`: `thumbnail` (the preview pictures, `thumbnails/thumbnail-sheet-{index}.webp`)
   and, while the stream is on, `dvr` (`hls/byte-range-multivariant.m3u8`); the VOD's
   master playlist is `hls/master.m3u8` in it (`kick_stream.vod_master`). Its `vod` is the
-  same footage through the site (`web.kick.com/api/v1/stream/manifest.m3u8?init=...`, on
-  to an ad-inserting CloudFront session) and is not used. Until 1 December 2026
+  same footage through the site (`web.kick.com/api/v1/stream/manifest.m3u8?init=...`, a
+  token that runs out in an hour, its playlists on a CloudFront host). Since 4 December
+  2026 `thumbnail` is empty once a stream is over, so the directory is found through `vod`
+  instead: its playlists list the VOD's own segments by their `stream.kick.com/.../media/
+  hls/<rendition>/<n>.ts` address, and `hls/master.m3u8` is still beside them
+  (`kick_stream.vod_master_through`; seen 8 December 2026, no ads in it). Until 1 December 2026
   kick.com's older list (`/api/v2/channels/{slug}/videos`) gave the master playlist itself
   (`source`); since then it gives it empty for every VOD, public ones too. That
   address carries no token and does not run out - VODs a month old still played. The

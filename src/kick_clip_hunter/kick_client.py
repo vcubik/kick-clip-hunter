@@ -169,9 +169,13 @@ async def get_playback(video_id: str) -> dict:
     player, by the id get_site_videos lists the stream under: its
     `playback_url` - `thumbnail`, the preview pictures in the directory its
     VOD is written to, and while the stream is on `dvr`, that VOD's playlist
-    (kick_stream.vod_master makes the VOD's address of either). Both empty
-    where an anonymous viewer may not watch it: a VOD kept for the channel's
-    subscribers once its stream is over. No token: anyone may ask."""
+    (kick_stream.vod_master makes the VOD's address of either) - and `vod`,
+    a master playlist through the site, with a token that runs out in an
+    hour, whose playlists list the VOD's own segments. Since December 2026
+    `thumbnail` is empty once a stream is over, and only `vod` tells
+    (kick_stream.vod_master_through). All empty where an anonymous viewer
+    may not watch it: a VOD kept for the channel's subscribers once its
+    stream is over. No token: anyone may ask."""
     async with httpx.AsyncClient() as client:
         response = await client.post(
             f"{WEB_API_BASE}/stream/{video_id}/playback",
@@ -182,6 +186,17 @@ async def get_playback(video_id: str) -> dict:
         answer = response.json()
     playback = answer.get("playback_url") if isinstance(answer, dict) else None
     return playback if isinstance(playback, dict) else {}
+
+
+async def get_playlist(address: str) -> str:
+    """An HLS playlist the site's player is pointed to, as text - the `vod`
+    get_playback gives, and the playlists it lists (on another host, which
+    the site redirects to as it likes). No token beyond what the address
+    carries."""
+    async with httpx.AsyncClient(follow_redirects=True) as client:
+        response = await client.get(address)
+        response.raise_for_status()
+        return response.text
 
 
 async def get_user(token: str) -> dict:
